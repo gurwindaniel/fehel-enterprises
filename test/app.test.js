@@ -2,7 +2,7 @@
 
 const { test, before, after } = require('node:test');
 const assert = require('node:assert/strict');
-delete process.env.DATABASE_URL;
+process.env.DATABASE_URL = '';
 process.env.NODE_ENV = 'test';
 const app = require('../server');
 let server;

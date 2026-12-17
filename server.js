@@ -1,0 +1,193 @@
+'use strict';
+
+require('dotenv').config({ quiet: true });
+const crypto = require('node:crypto');
+const path = require('node:path');
+const express = require('express');
+const session = require('express-session');
+const connectPgSimple = require('connect-pg-simple');
+const helmet = require('helmet');
+const { rateLimit } = require('express-rate-limit');
+const bcrypt = require('bcryptjs');
+const { Pool } = require('pg');
+const { z } = require('zod');
+
+const app = express();
+const production = process.env.NODE_ENV === 'production';
+if (production && (!process.env.DATABASE_URL || !process.env.SESSION_SECRET || process.env.SESSION_SECRET.length < 32)) {
+  throw new Error('Production requires DATABASE_URL and a SESSION_SECRET of at least 32 characters.');
+}
+const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL }) : null;
+if (pool) pool.on('error', (error) => console.error('Database pool error:', error.message));
+const categories = ['Networking', 'Computer peripherals', 'Stationery'];
+const exampleProducts = [
+  { name: 'Network switches', category: 'Networking', description: 'Connect devices across your workplace network.', image_url: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=800&q=80' },
+  { name: 'Cables & connectivity', category: 'Networking', description: 'The essential connections behind reliable systems.', image_url: 'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?auto=format&fit=crop&w=800&q=80' },
+  { name: 'Computer accessories', category: 'Computer peripherals', description: 'Everyday peripherals for productive workspaces.', image_url: 'https://images.unsplash.com/photo-1527814050087-3793815479db?auto=format&fit=crop&w=800&q=80' },
+  { name: 'Office stationery', category: 'Stationery', description: 'Practical supplies for the way your team works.', image_url: 'https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=800&q=80' }
+];
+const defaultSettings = {
+  hero_title: 'Connections that keep business moving.',
+  hero_description: 'Your wholesale source for networking products, computer peripherals and everyday office essentials.',
+  contact_email: '',
+  contact_phone: '',
+  location: 'Tamil Nadu, India'
+};
+
+app.disable('x-powered-by');
+if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
+app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'https:', 'data:'], styleSrc: ["'self'", 'https://fonts.googleapis.com'], fontSrc: ["'self'", 'https://fonts.gstatic.com'], scriptSrc: ["'self'"], objectSrc: ["'none'"], upgradeInsecureRequests: production ? [] : null } } }));
+app.use(express.urlencoded({ extended: false, limit: '16kb' }));
+app.use(express.json({ limit: '16kb' }));
+app.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: production ? '1d' : 0 }));
+app.use('/icons', express.static(path.join(__dirname, 'node_modules/lucide-static/icons'), { maxAge: '7d' }));
+const PgStore = connectPgSimple(session);
+app.use(session({
+  store: pool ? new PgStore({ pool, tableName: 'user_sessions', createTableIfMissing: false }) : undefined,
+  secret: process.env.SESSION_SECRET || crypto.randomBytes(32).toString('hex'),
+  resave: false,
+  saveUninitialized: false,
+  cookie: { httpOnly: true, secure: production, sameSite: 'lax', maxAge: 1000 * 60 * 60 * 8 }
+}));
+app.set('view engine', 'ejs');
+app.set('views', path.join(__dirname, 'views'));
+
+const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false });
+const inquiryLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false });
+const text = (max) => z.string().trim().min(1).max(max);
+const productSchema = z.object({ name: text(120), category: z.enum(categories), description: text(500), image_url: z.union([z.literal(''), z.url().max(2048).refine((value) => value.startsWith('https://'))]) });
+const inquirySchema = z.object({ name: text(120), email: z.email().max(254), company: z.string().trim().max(120), message: text(2000) });
+
+function csrfToken(request) {
+  if (!request.session.csrfToken) request.session.csrfToken = crypto.randomBytes(32).toString('hex');
+  return request.session.csrfToken;
+}
+function csrf(request, response, next) {
+  const expected = request.session.csrfToken;
+  const supplied = request.get('x-csrf-token') || request.body?._csrf;
+  if (!expected || typeof supplied !== 'string' || !/^[a-f0-9]{64}$/.test(supplied) || !crypto.timingSafeEqual(Buffer.from(supplied), Buffer.from(expected))) {
+    return response.status(403).send('Invalid or expired form token. Refresh the page and try again.');
+  }
+  next();
+}
+function requireAdmin(request, response, next) {
+  if (request.session.adminId) return next();
+  if (request.path.startsWith('/api/')) return response.status(401).json({ error: 'Authentication required' });
+  response.redirect('/admin/login');
+}
+function requireDatabase(request, response, next) {
+  if (!pool) return response.status(503).send('Database not configured. See the setup instructions.');
+  next();
+}
+async function getSettings() {
+  if (!pool) return defaultSettings;
+  const result = await pool.query('SELECT key, value FROM site_settings');
+  return { ...defaultSettings, ...Object.fromEntries(result.rows.map((row) => [row.key, row.value])) };
+}
+function regenerate(request) {
+  return new Promise((resolve, reject) => request.session.regenerate((error) => error ? reject(error) : resolve()));
+}
+
+app.get('/', async (request, response, next) => {
+  try {
+    const category = categories.includes(request.query.category) ? request.query.category : '';
+    const settings = await getSettings();
+    let products = exampleProducts;
+    if (pool) {
+      const result = await pool.query('SELECT id, name, category, description, image_url FROM products WHERE is_active = TRUE ORDER BY id DESC');
+      products = result.rows;
+    }
+    if (category) products = products.filter((product) => product.category === category);
+    response.render('index', { settings, products, categories, category, preview: !pool, csrf: csrfToken(request), sent: request.query.sent === '1', error: request.query.error === '1' });
+  } catch (error) { next(error); }
+});
+
+app.post('/inquiries', inquiryLimiter, csrf, requireDatabase, async (request, response, next) => {
+  const parsed = inquirySchema.safeParse(request.body);
+  if (!parsed.success) return response.redirect('/?error=1#contact');
+  try {
+    const { name, email, company, message } = parsed.data;
+    await pool.query('INSERT INTO inquiries (name, email, company, message) VALUES ($1, $2, $3, $4)', [name, email, company, message]);
+    response.redirect('/?sent=1#contact');
+  } catch (error) { next(error); }
+});
+
+app.use(['/admin', '/api'], (request, response, next) => { response.set('Cache-Control', 'no-store'); next(); });
+app.get('/api/csrf', (request, response) => response.json({ csrfToken: csrfToken(request) }));
+app.get('/admin/login', (request, response) => response.render('login', { csrf: csrfToken(request), error: request.query.error === '1' }));
+async function login(request, response, next) {
+  const email = typeof request.body.email === 'string' ? request.body.email.trim().toLowerCase() : '';
+  const password = typeof request.body.password === 'string' ? request.body.password : '';
+  if (email.length > 254 || Buffer.byteLength(password, 'utf8') > 72) return response.status(400).send('Invalid credentials.');
+  try {
+    const result = await pool.query('SELECT id, password_hash FROM admins WHERE email = $1', [email]);
+    const valid = await bcrypt.compare(password, result.rows[0]?.password_hash || '$2b$12$LQv3c1yqBWVHxkd0LHAkCOYz6Ttx2U5Y/5MxWmY3NptfwS3t7jUoK');
+    if (!result.rows[0] || !valid) {
+      return request.path.startsWith('/api/') ? response.status(401).json({ error: 'Invalid credentials' }) : response.redirect('/admin/login?error=1');
+    }
+    await regenerate(request);
+    request.session.adminId = result.rows[0].id;
+    if (request.path.startsWith('/api/')) return response.json({ ok: true, csrfToken: csrfToken(request) });
+    response.redirect('/admin');
+  } catch (error) { next(error); }
+}
+app.post('/admin/login', loginLimiter, csrf, requireDatabase, login);
+app.post('/api/login', loginLimiter, csrf, requireDatabase, login);
+app.post('/admin/logout', csrf, requireAdmin, (request, response, next) => request.session.destroy((error) => error ? next(error) : response.redirect('/admin/login')));
+app.post('/api/logout', csrf, requireAdmin, (request, response, next) => request.session.destroy((error) => error ? next(error) : response.json({ ok: true })));
+
+app.get('/admin', requireAdmin, requireDatabase, async (request, response, next) => {
+  try {
+    const [products, inquiries, settings] = await Promise.all([
+      pool.query('SELECT * FROM products ORDER BY id DESC'),
+      pool.query('SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 100'),
+      getSettings()
+    ]);
+    response.render('admin', { products: products.rows, inquiries: inquiries.rows, settings, categories, csrf: csrfToken(request), error: request.query.error === '1' });
+  } catch (error) { next(error); }
+});
+app.post('/admin/products', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+  const parsed = productSchema.safeParse(request.body);
+  if (!parsed.success) return response.redirect('/admin?error=1#products');
+  try {
+    const { name, category, description, image_url } = parsed.data;
+    await pool.query('INSERT INTO products (name, category, description, image_url) VALUES ($1, $2, $3, $4)', [name, category, description, image_url]);
+    response.redirect('/admin#products');
+  } catch (error) { next(error); }
+});
+app.post('/admin/products/:id', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+  const parsed = productSchema.safeParse(request.body);
+  if (!/^\d+$/.test(request.params.id) || !parsed.success) return response.redirect('/admin?error=1#products');
+  try {
+    const { name, category, description, image_url } = parsed.data;
+    await pool.query('UPDATE products SET name = $1, category = $2, description = $3, image_url = $4 WHERE id = $5', [name, category, description, image_url, request.params.id]);
+    response.redirect('/admin#products');
+  } catch (error) { next(error); }
+});
+app.post('/admin/products/:id/delete', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.sendStatus(400);
+  try { await pool.query('DELETE FROM products WHERE id = $1', [request.params.id]); response.redirect('/admin#products'); } catch (error) { next(error); }
+});
+app.post('/admin/settings', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+  const schema = z.object({ hero_title: text(120), hero_description: text(300), contact_email: z.union([z.literal(''), z.email().max(254)]), contact_phone: z.string().trim().max(50), location: z.string().trim().max(120) });
+  const parsed = schema.safeParse(request.body);
+  if (!parsed.success) return response.redirect('/admin?error=1#settings');
+  try {
+    await pool.query('INSERT INTO site_settings (key, value) SELECT * FROM unnest($1::text[], $2::text[]) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value', [Object.keys(parsed.data), Object.values(parsed.data)]);
+    response.redirect('/admin#settings');
+  } catch (error) { next(error); }
+});
+app.post('/admin/inquiries/:id/delete', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.sendStatus(400);
+  try { await pool.query('DELETE FROM inquiries WHERE id = $1', [request.params.id]); response.redirect('/admin#inquiries'); } catch (error) { next(error); }
+});
+
+app.use((request, response) => response.status(404).render('error', { status: 404, message: 'Page not found.' }));
+app.use((error, request, response, next) => {
+  console.error(error);
+  if (response.headersSent) return next(error);
+  response.status(error.status === 400 ? 400 : 500).render('error', { status: error.status === 400 ? 400 : 500, message: 'Something went wrong. Please try again later.' });
+});
+
+if (require.main === module) app.listen(process.env.PORT || 3000, () => console.log(`Fehel Enterprises listening on port ${process.env.PORT || 3000}`));
+module.exports = app;

@@ -1,0 +1,1 @@
+CREATE DATABASE fehel_enterprises;

@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Fehel Enterprises supplies networking products, computer peripherals and stationery for businesses.">
+  <title>Fehel Enterprises | Wholesale technology & office essentials</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/site.js" defer></script>
+</head>
+<body>
+  <div class="utility"><div class="wrap utility-inner"><span>YOUR PARTNER IN WHOLESALE SUPPLY</span><span>UDYAM-TN-08-0155415</span></div></div>
+  <header class="header"><div class="wrap nav">
+    <a class="brand" href="/" aria-label="Fehel Enterprises home"><span class="brand-mark">F<span>.</span></span><span class="brand-name">FEHEL<small>ENTERPRISES</small></span></a>
+    <button class="menu-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="navigation"><img src="/icons/menu.svg" alt=""></button>
+    <nav id="navigation" class="navigation" aria-label="Main navigation"><a href="/#products">Products</a><a href="/#about">About us</a><a href="/#contact">Contact</a><a class="nav-cta" href="/#contact">Request a quote <img src="/icons/arrow-up-right.svg" alt=""></a></nav>
+  </div></header>
+  <main>
+    <section class="hero"><div class="hero-image"></div><div class="wrap hero-content">
+      <div class="eyebrow light"><span></span> WHOLESALE DISTRIBUTION <b>/</b> TAMIL NADU</div>
+      <h1>Fehel<br><em>Enterprises.</em></h1>
+      <p class="hero-heading"><%= settings.hero_title %></p>
+      <p class="hero-copy"><%= settings.hero_description %></p>
+      <div class="hero-actions"><a class="button button-lime" href="#products">Explore products <img src="/icons/arrow-right.svg" alt=""></a><a class="text-link light-link" href="#contact">Talk to our team <img src="/icons/arrow-up-right.svg" alt=""></a></div>
+      <div class="hero-index"><span>01 / 03</span><span class="index-line"></span><span>BUILT FOR BUSINESS</span></div>
+    </div></section>
+    <div class="service-strip"><div class="wrap strip-inner"><span><img src="/icons/network.svg" alt=""> Networking products</span><span><img src="/icons/monitor.svg" alt=""> Computer peripherals</span><span><img src="/icons/notebook-pen.svg" alt=""> Stationery essentials</span><a href="#contact">Let's work together <img src="/icons/arrow-up-right.svg" alt=""></a></div></div>
+    <section class="section products-section" id="products"><div class="wrap">
+      <div class="section-top"><div><div class="eyebrow"><span></span> WHAT WE SUPPLY</div><h2>Everyday essentials.<br><em>Better connected.</em></h2></div><p>From the infrastructure behind your network to the supplies on your desk, find the essentials your business needs.</p></div>
+      <% if (preview) { %><p class="preview-notice">Preview catalog: examples shown until your database is connected.</p><% } %>
+      <div class="catalog-bar"><div class="filters"><a class="<%= !category ? 'active' : '' %>" href="/#products">All products</a><% categories.forEach(function(item) { %><a class="<%= category === item ? 'active' : '' %>" href="/?category=<%= encodeURIComponent(item) %>#products"><%= item %></a><% }) %></div><span class="catalog-count"><%= String(products.length).padStart(2, '0') %> ITEMS</span></div>
+      <div class="product-grid"><% products.forEach(function(product, index) { %><article class="product-card"><div class="product-image"><% if (product.image_url) { %><img src="<%= product.image_url %>" alt="<%= product.name %>" loading="lazy"><% } else { %><img class="placeholder-icon" src="/icons/package.svg" alt=""><% } %><span class="product-number"><%= String(index + 1).padStart(2, '0') %></span></div><div class="product-info"><span class="product-category"><%= product.category %></span><div class="product-title"><h3><%= product.name %></h3><a href="#contact" aria-label="Enquire about <%= product.name %>"><img src="/icons/arrow-up-right.svg" alt=""></a></div><p><%= product.description %></p></div></article><% }) %></div>
+      <% if (!products.length) { %><div class="empty">No products in this category yet. Contact us to discuss your requirements.</div><% } %>
+      <div class="catalog-bottom"><span>LOOKING FOR SOMETHING SPECIFIC?</span><a class="text-link" href="#contact">Tell us what you need <img src="/icons/arrow-right.svg" alt=""></a></div>
+    </div></section>
+    <section class="about" id="about"><div class="wrap about-grid"><div><div class="eyebrow light"><span></span> THE FEHEL APPROACH</div><h2>Good business<br>starts with <em>the<br>right connections.</em></h2></div><div class="about-copy"><div class="about-icon"><img src="/icons/cable.svg" alt=""></div><p>We bring technology and workplace essentials together, helping businesses source the products they need to keep moving.</p><div class="about-rule"></div><div class="about-facts"><div><strong>03</strong><span>PRODUCT CATEGORIES</span></div><div><strong>B2B</strong><span>WHOLESALE FOCUSED</span></div></div></div></div></section>
+    <section class="contact section" id="contact"><div class="wrap contact-grid"><div><div class="eyebrow"><span></span> LET'S CONNECT</div><h2>Let's get down<br>to <em>business.</em></h2><p class="contact-intro">Have a product requirement or a wholesale inquiry? Tell us a little about what you need.</p><div class="contact-details"><div><span>BASED IN</span><strong><%= settings.location || 'India' %></strong></div><% if (settings.contact_email) { %><div><span>EMAIL</span><a href="mailto:<%= settings.contact_email %>"><%= settings.contact_email %></a></div><% } %><% if (settings.contact_phone) { %><div><span>PHONE</span><strong><%= settings.contact_phone %></strong></div><% } %></div></div>
+      <form class="contact-form" method="post" action="/inquiries"><input type="hidden" name="_csrf" value="<%= csrf %>"><div class="form-head"><h3>Send an inquiry</h3><img src="/icons/arrow-up-right.svg" alt=""></div><% if (sent) { %><p class="form-success" role="status">Thank you. Your inquiry has been received.</p><% } %><% if (error) { %><p class="form-error" role="alert">Please check your details and try again.</p><% } %><div class="field-row"><label>Your name<input name="name" maxlength="120" required placeholder="Name"></label><label>Work email<input type="email" name="email" maxlength="254" required placeholder="you@company.com"></label></div><label>Company <span>(optional)</span><input name="company" maxlength="120" placeholder="Company name"></label><label>How can we help?<textarea name="message" maxlength="2000" required rows="4" placeholder="Tell us about the products and quantities you need"></textarea></label><button class="button button-dark" type="submit" <%= preview ? 'disabled' : '' %>>Send inquiry <img src="/icons/arrow-right.svg" alt=""></button><% if (preview) { %><p class="form-note">Inquiries become available after database setup.</p><% } %></form>
+    </div></section>
+  </main>
+  <footer class="footer"><div class="wrap"><div class="footer-main"><div><a class="brand footer-brand" href="/"><span class="brand-mark">F<span>.</span></span><span class="brand-name">FEHEL<small>ENTERPRISES</small></span></a><p>Wholesale essentials for a<br>better-connected business.</p></div><div class="footer-links"><div><span>EXPLORE</span><a href="#products">Products</a><a href="#about">About us</a><a href="#contact">Contact</a></div><div><span>BUSINESS</span><p>Wholesale distribution</p><p>Tamil Nadu, India</p><a href="/admin/login">Admin login</a></div></div></div><div class="footer-bottom"><span>&copy; <%= new Date().getFullYear() %> FEHEL ENTERPRISES</span><span>UDYAM-TN-08-0155415</span><span>MADE FOR BUSINESS.</span></div></div></footer>
+</body>
+</html>

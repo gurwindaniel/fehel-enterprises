@@ -63,7 +63,7 @@ const productUpload = multer({ storage: multer.memoryStorage(), limits: { fileSi
 
 function productFailure(request, response, message) {
   if (request.path.startsWith('/api/')) return response.status(400).json({ error: message });
-  const fields = ['name', 'category', 'description', 'image_url', 'amazon_url', 'link_type', 'price', 'original_price'];
+  const fields = ['name', 'category', 'description', 'image_url', 'image_source', 'amazon_url', 'link_type', 'price', 'original_price'];
   request.session.productDraft = Object.fromEntries(fields.filter((field) => typeof request.body?.[field] === 'string').map((field) => [field, request.body[field].slice(0, 2048)]));
   request.session.productDraftId = request.params.id || '';
   request.session.productError = message;
@@ -187,21 +187,27 @@ async function saveProduct(request, response, next) {
   const parsed = productSchema.safeParse(request.body);
   if ((editing && !/^\d+$/.test(request.params.id)) || !parsed.success) {
     const field = parsed.success ? '' : parsed.error.issues[0]?.path[0];
-    const errors = { name: 'Enter a product name up to 120 characters.', category: 'Choose a valid product category.', description: 'Enter a product description up to 500 characters.', image_url: 'Enter a valid HTTPS image URL or leave it blank.', amazon_url: 'Enter a valid HTTPS Amazon product or affiliate link.', link_type: 'Choose a valid Amazon link type.', price: 'Enter a valid selling price with up to two decimal places.', original_price: 'Enter a valid original price greater than the selling price.' };
+    const errors = { name: 'Enter a product name up to 120 characters.', category: 'Choose a valid product category.', description: 'Enter a product description up to 500 characters.', image_url: 'Enter a valid HTTPS image URL.', image_source: 'Choose a valid image option.', amazon_url: 'Enter a valid HTTPS Amazon product or affiliate link.', link_type: 'Choose a valid Amazon link type.', price: 'Enter a valid selling price with up to two decimal places.', original_price: 'Enter a valid original price greater than the selling price.' };
     return productFailure(request, response, errors[field] || 'Check the product details and try again.');
   }
   let image = null;
-  if (request.file) {
+  if (request.file && (!parsed.data.image_source || parsed.data.image_source === 'upload')) {
     try { image = await prepareImage(request.file.buffer); } catch (error) {
       return productFailure(request, response, error.message);
     }
   }
   try {
-    const { name, category, description, image_url, amazon_url, link_type, price, original_price } = parsed.data;
+    const { name, category, description, image_url, image_source, amazon_url, link_type, price, original_price } = parsed.data;
+    if (image_source === 'upload' && !image) {
+      if (!editing) return productFailure(request, response, 'Choose an image to upload.');
+      const current = await pool.query('SELECT image_data IS NOT NULL AS has_image FROM products WHERE id = $1', [request.params.id]);
+      if (!current.rowCount) return api ? response.status(404).json({ error: 'Product not found.' }) : response.sendStatus(404);
+      if (!current.rows[0].has_image) return productFailure(request, response, 'Choose an image to upload.');
+    }
     const values = [name, category, description, image_url, amazon_url, link_type, price, original_price, image];
     let result;
     if (editing) {
-      const removeImage = request.body.remove_image === 'on' || request.body.remove_image === 'true' || request.body.remove_image === true;
+      const removeImage = image_source === 'url' || image_source === 'none' || request.body.remove_image === 'on' || request.body.remove_image === 'true' || request.body.remove_image === true;
       result = await pool.query('UPDATE products SET name = $1, category = $2, description = $3, image_url = $4, amazon_url = $5, link_type = $6, price = $7, original_price = $8, image_data = CASE WHEN $9::bytea IS NOT NULL THEN $9::bytea WHEN $10::boolean THEN NULL ELSE image_data END WHERE id = $11 RETURNING id', [...values, removeImage, request.params.id]);
       if (!result.rowCount) return api ? response.status(404).json({ error: 'Product not found.' }) : response.sendStatus(404);
     } else {

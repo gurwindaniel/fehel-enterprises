@@ -26,4 +26,16 @@ document.querySelectorAll('.editor-form').forEach((form) => {
       if (amazonUrl.value.trim() && linkType.value === 'none') linkType.value = 'affiliate';
     });
   }
+  const imageOptions = form.querySelectorAll('[name="image_source"]');
+  const imagePanels = form.querySelectorAll('[data-image-source]');
+  function updateImageOptions() {
+    const selected = form.querySelector('[name="image_source"]:checked')?.value;
+    imagePanels.forEach((panel) => {
+      const active = panel.dataset.imageSource === selected;
+      panel.hidden = !active;
+      panel.querySelectorAll('input').forEach((input) => { input.disabled = !active; });
+    });
+  }
+  imageOptions.forEach((option) => option.addEventListener('change', updateImageOptions));
+  updateImageOptions();
 });

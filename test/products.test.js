@@ -60,3 +60,19 @@ test('prices are optional, accept rupee amounts, and require a higher original p
     assert.equal(productSchema.safeParse({ ...ownProduct, ...invalid }).success, false);
   }
 });
+
+test('image source choices validate URLs and ignore inactive image URLs', () => {
+  assert.equal(productSchema.safeParse({ ...product, image_source: 'url', image_url: '' }).success, false);
+  assert.equal(productSchema.safeParse({ ...product, image_source: 'url', image_url: 'https://example.com/image.jpg' }).success, true);
+  assert.equal(productSchema.parse({ ...product, image_source: 'upload', image_url: 'http://old.example/image.jpg' }).image_url, '');
+  assert.equal(productSchema.parse({ ...product, image_source: 'none', image_url: 'https://example.com/image.jpg' }).image_url, '');
+  assert.equal(productSchema.safeParse({ ...product, image_source: 'other' }).success, false);
+});
+
+test('admin product form offers separate image choices', async () => {
+  const html = await ejs.renderFile(path.join(__dirname, '../views/partials/product-fields.ejs'), { product: { id: 1, has_image: true }, categories });
+  assert.match(html, /value="upload" checked/);
+  assert.match(html, /value="url"/);
+  assert.match(html, /value="none"/);
+  assert.match(html, /\/products\/1\/image/);
+});

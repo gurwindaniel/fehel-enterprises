@@ -27,7 +27,13 @@ In the admin dashboard, choose an Amazon link type for each product: **My Amazon
 
 Run `database/upgrade-pricing.sql` on an existing application database before using the version with pricing. In the product editor, choose **Upload image**, **Image URL**, or **No image**. Uploads accept JPEG, PNG or WebP (maximum 10 MB and 40 megapixels); they are converted to WebP and stored in PostgreSQL. Image URLs must be direct HTTPS links to images. Switching sources replaces the previous image. Database storage and backup requirements grow with uploaded images.
 
-Add an optional selling price and higher original price in INR for any product. Prices are entered manually and are not synchronized with Amazon. Check Amazon's current affiliate terms before displaying Amazon product prices; your own products can be listed with no Amazon link and customers can contact you to enquire.
+Add an optional selling price and higher original price in INR for your own products. Manually entered prices are hidden on Amazon-linked listings because this application does not retrieve Amazon prices through an approved API. Your own products can be listed with no Amazon link and customers can contact you to enquire.
+
+## Sharing Products
+
+Every active product has a Fehel page at `/products/:id`. Use the share icon in the catalog or **Copy product link** inside the product editor to share it on Facebook or WhatsApp. The visitor sees the product page and must choose **Shop on Amazon** to follow the exact stored Amazon URL; links do not automatically redirect to Amazon. Affiliate listings show a disclosure. Direct website products show their price and an enquiry button. Product pages include social-preview metadata where a public HTTPS origin is configured. Set `PUBLIC_BASE_URL` to your public website origin, for example `https://shop.example.com`; Render's `RENDER_EXTERNAL_URL` is used as a fallback. Localhost links work only on your own computer.
+
+Use Amazon-generated affiliate links with your own Associates tag. Full Amazon affiliate URLs must contain a `tag`; Amazon short links cannot be verified locally. Ensure your Fehel site and social channels are approved for your Associates account, include disclosures when required, and use only images you have rights to publish. Amazon determines qualification and commissions; this application cannot guarantee either. Review the current [Amazon India linking requirements](https://affiliate-program.amazon.in/help/operating/linking) and [operating agreement](https://affiliate-program.amazon.in/help/operating/agreement).
 
 ## Login API
 

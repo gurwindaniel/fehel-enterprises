@@ -39,3 +39,33 @@ document.querySelectorAll('.editor-form').forEach((form) => {
   imageOptions.forEach((option) => option.addEventListener('change', updateImageOptions));
   updateImageOptions();
 });
+
+document.querySelectorAll('[data-share-path]').forEach((button) => {
+  button.addEventListener('click', async () => {
+    const url = new URL(button.dataset.sharePath, document.querySelector('meta[name="share-base"]')?.content || window.location.origin).href;
+    const status = button.parentElement.querySelector('.share-status');
+    try {
+      if (!button.dataset.copyOnly && navigator.share) {
+        await navigator.share({ title: button.dataset.shareTitle, text: button.dataset.shareAffiliate === 'true' ? '#ad' : '', url });
+        if (status) status.textContent = '';
+      } else if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(url);
+        if (status) status.textContent = 'Link copied';
+      } else {
+        const input = document.createElement('textarea');
+        input.value = url;
+        input.setAttribute('readonly', '');
+        input.style.position = 'fixed';
+        input.style.opacity = '0';
+        document.body.appendChild(input);
+        input.select();
+        const copied = document.execCommand('copy');
+        input.remove();
+        if (!copied) throw new Error('Copy failed');
+        if (status) status.textContent = 'Link copied';
+      }
+    } catch (error) {
+      if (status) status.textContent = error.name === 'AbortError' ? '' : 'Unable to copy link';
+    }
+  });
+});

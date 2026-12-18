@@ -30,7 +30,7 @@ test('database-backed admin, image and Amazon workflows', { skip: !process.env.T
     databaseUrl.searchParams.set('options', `-csearch_path=${schema}`);
     child = spawn(process.execPath, ['-e', "const app=require('./server'); const server=app.listen(0,()=>process.send({port:server.address().port})); process.on('message',()=>server.close(()=>process.exit(0)));"] , {
       cwd: root,
-      env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: databaseUrl.toString() },
+      env: { ...process.env, NODE_ENV: 'test', DATABASE_URL: databaseUrl.toString(), PUBLIC_BASE_URL: 'https://shop.example.com' },
       stdio: ['ignore', 'ignore', 'inherit', 'ipc']
     });
     const [{ port }] = await once(child, 'message');
@@ -57,6 +57,29 @@ test('database-backed admin, image and Amazon workflows', { skip: !process.env.T
     assert.equal(stored.rows[0].price, '499.50');
     assert.equal(stored.rows[0].original_price, '799.99');
     assert.equal((await sharp(stored.rows[0].image_data).metadata()).format, 'webp');
+    const affiliateShare = await fetch(`${base}/p/${id}`, { redirect: 'manual' });
+    assert.equal(affiliateShare.status, 302);
+    assert.equal(affiliateShare.headers.get('location'), `/products/${id}`);
+    assert.equal(affiliateShare.headers.get('cache-control'), 'no-store');
+    assert.equal((await fetch(`${base}/p/999999999999999999999999`, { redirect: 'manual' })).status, 404);
+    const affiliateDetailResponse = await fetch(`${base}/products/${id}`, { headers: { host: 'attacker.example' } });
+    assert.equal(affiliateDetailResponse.status, 200);
+    assert.equal(affiliateDetailResponse.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    const affiliateDetail = await affiliateDetailResponse.text();
+    assert.match(affiliateDetail, /href="https:\/\/amzn\.eu\/d\/example\?tag=test-21"/);
+    assert.match(affiliateDetail, /rel="sponsored nofollow noopener"/);
+    assert.match(affiliateDetail, /As an Amazon Associate I earn from qualifying purchases/);
+    assert.match(affiliateDetail, /data-share-affiliate="true"/);
+    assert.match(affiliateDetail, new RegExp(`https://shop\\.example\\.com/products/${id}`));
+    assert.match(affiliateDetail, new RegExp(`https://shop\\.example\\.com/products/${id}/social-image\\.jpg`));
+    assert.doesNotMatch(affiliateDetail, /attacker\.example|499\.50|799\.99/);
+    await client.query('UPDATE products SET is_active = FALSE WHERE id = $1', [id]);
+    assert.equal((await fetch(`${base}/p/${id}`, { redirect: 'manual' })).status, 404);
+    assert.equal((await fetch(`${base}/products/${id}`)).status, 404);
+    assert.equal((await fetch(`${base}/products/${id}/social-image.jpg`)).status, 404);
+    const inactiveAdmin = await (await fetch(`${base}/admin`, { headers: { cookie } })).text();
+    assert.doesNotMatch(inactiveAdmin, new RegExp(`data-share-path="/products/${id}"`));
+    await client.query('UPDATE products SET is_active = TRUE WHERE id = $1', [id]);
     const largerImage = await sharp(crypto.randomBytes(1200 * 1200 * 3), { raw: { width: 1200, height: 1200, channels: 3 } }).png().toBuffer();
     assert.ok(largerImage.length > 4 * 1024 * 1024);
     const largerForm = new FormData();
@@ -73,6 +96,10 @@ test('database-backed admin, image and Amazon workflows', { skip: !process.env.T
     const imageResponse = await fetch(`${base}/products/${id}/image`);
     assert.equal(imageResponse.status, 200);
     assert.match(imageResponse.headers.get('content-type'), /image\/webp/);
+    const socialImageResponse = await fetch(`${base}/products/${id}/social-image.jpg`);
+    assert.equal(socialImageResponse.status, 200);
+    assert.match(socialImageResponse.headers.get('content-type'), /image\/jpeg/);
+    assert.equal((await sharp(Buffer.from(await socialImageResponse.arrayBuffer())).metadata()).width, 1200);
     const adminForm = new FormData();
     for (const [key, value] of Object.entries({ _csrf: token, name: 'Dashboard product', category: 'Women cosmetics', description: 'Dashboard upload', image_url: '', amazon_url: '', link_type: 'none', price: '125.00', original_price: '150.00' })) adminForm.append(key, value);
     adminForm.append('image', new Blob([image], { type: 'image/png' }), 'dashboard.png');
@@ -82,6 +109,18 @@ test('database-backed admin, image and Amazon workflows', { skip: !process.env.T
     assert.equal(dashboardProduct.rows[0].has_image, true);
     assert.equal(dashboardProduct.rows[0].amazon_url, '');
     assert.equal(dashboardProduct.rows[0].price, '125.00');
+    const ownShare = await fetch(`${base}/p/${dashboardProduct.rows[0].id}`, { redirect: 'manual' });
+    assert.equal(ownShare.status, 302);
+    assert.equal(ownShare.headers.get('location'), `/products/${dashboardProduct.rows[0].id}`);
+    const ownDetail = await (await fetch(`${base}/products/${dashboardProduct.rows[0].id}`)).text();
+    assert.match(ownDetail, /Dashboard product/);
+    assert.match(ownDetail, /125\.00/);
+    assert.match(ownDetail, /<del>[^<]*150\.00<\/del>/);
+    assert.match(ownDetail, /Enquire about this product/);
+    assert.doesNotMatch(ownDetail, /Shop on Amazon/);
+    const adminWithProduct = await (await fetch(`${base}/admin`, { headers: { cookie } })).text();
+    assert.match(adminWithProduct, new RegExp(`data-share-path="/products/${dashboardProduct.rows[0].id}"`));
+    assert.match(adminWithProduct, /Include #ad or an affiliate disclosure/);
     const invalidForm = new FormData();
     for (const [key, value] of Object.entries({ _csrf: token, name: 'Unfinished product', category: 'Baby products', description: 'Image test', image_url: '', amazon_url: '', link_type: 'none', price: '50', original_price: '100' })) invalidForm.append(key, value);
     invalidForm.append('image', new Blob(['not an image'], { type: 'image/png' }), 'invalid.png');
@@ -100,12 +139,17 @@ test('database-backed admin, image and Amazon workflows', { skip: !process.env.T
     const invalidPrice = await fetch(`${base}/api/products`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': token }, body: JSON.stringify({ name: 'Price draft', category: 'Baby products', description: 'Price test', price: '200', original_price: '100' }) });
     assert.equal(invalidPrice.status, 400);
     assert.match((await invalidPrice.json()).error, /original price greater than the selling price/i);
+    const missingTag = await fetch(`${base}/api/products`, { method: 'POST', headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': token }, body: JSON.stringify({ name: 'Missing tag', category: 'Baby products', description: 'Affiliate test', amazon_url: 'https://www.amazon.in/dp/B000000000', link_type: 'affiliate' }) });
+    assert.equal(missingTag.status, 400);
+    assert.match((await missingTag.json()).error, /missing your Associates tag/);
     const home = await (await fetch(base)).text();
     assert.match(home, /Test baby product/);
     assert.match(home, /As an Amazon Associate I earn from qualifying purchases/);
     assert.match(home, /tag=test-21/);
-    assert.match(home, /499\.50/);
-    assert.match(home, /<del>[^<]*799\.99<\/del>/);
+    assert.doesNotMatch(home, /499\.50/);
+    assert.doesNotMatch(home, /799\.99/);
+    assert.match(home, /125\.00/);
+    assert.match(home, /<del>[^<]*150\.00<\/del>/);
     const urlProduct = { name: 'Updated product', category: 'Women cosmetics', description: 'Updated', image_source: 'url', image_url: 'https://example.com/product.png', amazon_url: '', link_type: 'none' };
     const switchToUrl = await fetch(`${base}/api/products/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': token }, body: JSON.stringify(urlProduct) });
     assert.equal(switchToUrl.status, 200);
@@ -131,9 +175,13 @@ test('database-backed admin, image and Amazon workflows', { skip: !process.env.T
     imageState = await client.query('SELECT image_url, image_data IS NOT NULL AS has_image FROM products WHERE id = $1', [id]);
     assert.equal(imageState.rows[0].image_url, '');
     assert.equal(imageState.rows[0].has_image, false);
-    const updated = await fetch(`${base}/api/products/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': token }, body: JSON.stringify({ name: 'Updated product', category: 'Women cosmetics', description: 'Updated', image_url: '', amazon_url: 'https://www.amazon.in/dp/B000000000', link_type: 'amazon', remove_image: true }) });
+    const updated = await fetch(`${base}/api/products/${id}`, { method: 'PUT', headers: { 'content-type': 'application/json', cookie, 'x-csrf-token': token }, body: JSON.stringify({ name: 'Updated product', category: 'Women cosmetics', description: 'Updated', image_url: '', amazon_url: 'https://www.amazon.in/dp/B000000000', link_type: 'amazon', price: '350', original_price: '400', remove_image: true }) });
     assert.equal(updated.status, 200);
     assert.equal((await fetch(`${base}/products/${id}/image`)).status, 404);
+    const amazonDetail = await (await fetch(`${base}/products/${id}`)).text();
+    assert.match(amazonDetail, /href="https:\/\/www\.amazon\.in\/dp\/B000000000"/);
+    assert.match(amazonDetail, /Shop on Amazon/);
+    assert.doesNotMatch(amazonDetail, /350\.00|400\.00/);
     const removed = await fetch(`${base}/api/products/${id}`, { method: 'DELETE', headers: { cookie, 'x-csrf-token': token } });
     assert.equal(removed.status, 200);
     const largerDeleted = await fetch(`${base}/api/products/${largerId}`, { method: 'DELETE', headers: { cookie, 'x-csrf-token': token } });

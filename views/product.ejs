@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= product.name %> | Fehel Enterprises</title>
+  <meta name="description" content="<%= product.description %>">
+  <% if (origin) { %><meta name="share-base" content="<%= origin %>"><% } %>
+  <meta property="og:type" content="product">
+  <meta property="og:title" content="<%= product.name %> | Fehel Enterprises">
+  <meta property="og:description" content="<%= product.description %>">
+  <% if (pageUrl) { %><meta property="og:url" content="<%= pageUrl %>"><link rel="canonical" href="<%= pageUrl %>"><% } %>
+  <% if (imageUrl) { %><meta property="og:image" content="<%= imageUrl %>"><meta name="twitter:card" content="summary_large_image"><% } %>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/assets/style.css">
+  <script src="/assets/site.js" defer></script>
+</head>
+<body>
+  <div class="utility"><div class="wrap utility-inner"><span>FEHEL ENTERPRISES</span><span>UDYAM-TN-08-0155415</span></div></div>
+  <header class="header"><div class="wrap nav"><a class="brand" href="/" aria-label="Fehel Enterprises home"><img class="brand-logo" src="/assets/logo.jpg" alt="Fehel Enterprises"></a><a class="text-link" href="/#products">All products <img src="/icons/arrow-right.svg" alt=""></a></div></header>
+  <main class="wrap product-detail">
+    <a class="back-link" href="/#products">&larr; Back to products</a>
+    <div class="product-detail-grid">
+      <div class="detail-image"><% if (product.has_image) { %><img src="/products/<%= product.id %>/image" alt="<%= product.name %>"><% } else if (product.image_url) { %><img src="<%= product.image_url %>" alt="<%= product.name %>"><% } else { %><img class="detail-placeholder" src="/icons/package.svg" alt=""><% } %></div>
+      <div class="detail-info"><div class="eyebrow"><span></span> <%= product.category %></div><h1><%= product.name %></h1><p class="detail-description"><%= product.description %></p>
+        <% if (!product.amazon_url && !['affiliate', 'amazon'].includes(product.link_type) && product.price != null) { %><div class="product-price detail-price"><strong><%= new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(product.price)) %></strong><% if (product.original_price != null) { %><del><%= new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' }).format(Number(product.original_price)) %></del><% } %></div><% } %>
+        <% if (product.amazon_url) { %><a class="button button-dark detail-button" href="<%= product.amazon_url %>" target="_blank" rel="<%= product.link_type === 'affiliate' ? 'sponsored nofollow noopener' : 'noopener' %>">Shop on Amazon <img src="/icons/arrow-up-right.svg" alt=""></a><% if (product.link_type === 'affiliate') { %><p class="detail-disclosure">Affiliate link. As an Amazon Associate I earn from qualifying purchases.</p><% } %><% } else { %><a class="button button-dark detail-button" href="/#contact">Enquire about this product <img src="/icons/arrow-up-right.svg" alt=""></a><% } %>
+        <div class="detail-share"><button type="button" class="share-button" data-share-path="/products/<%= product.id %>" data-share-title="<%= product.name %>" data-share-affiliate="<%= product.link_type === 'affiliate' ? 'true' : 'false' %>" aria-label="Share <%= product.name %>" title="Share product"><img src="/icons/share-2.svg" alt=""> Share product</button><span class="share-status" role="status" aria-live="polite"></span></div>
+      </div>
+    </div>
+  </main>
+  <footer class="footer"><div class="wrap"><div class="footer-bottom"><span>&copy; <%= new Date().getFullYear() %> FEHEL ENTERPRISES</span><span>UDYAM-TN-08-0155415</span><a href="/#contact">CONTACT US</a></div></div></footer>
+</body>
+</html>

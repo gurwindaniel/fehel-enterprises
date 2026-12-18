@@ -12,7 +12,7 @@ const bcrypt = require('bcryptjs');
 const { Pool } = require('pg');
 const { z } = require('zod');
 const multer = require('multer');
-const { categories, productSchema, prepareImage, isAmazonUrl } = require('./lib/products');
+const { categories, productSchema, prepareImage, prepareSocialImage, isAmazonUrl } = require('./lib/products');
 
 const app = express();
 const production = process.env.NODE_ENV === 'production';
@@ -39,7 +39,7 @@ const defaultSettings = {
 
 app.disable('x-powered-by');
 if (process.env.TRUST_PROXY === '1') app.set('trust proxy', 1);
-app.use(helmet({ contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'https:', 'data:'], styleSrc: ["'self'", 'https://fonts.googleapis.com'], fontSrc: ["'self'", 'https://fonts.gstatic.com'], scriptSrc: ["'self'"], objectSrc: ["'none'"], upgradeInsecureRequests: production ? [] : null } } }));
+app.use(helmet({ referrerPolicy: { policy: 'strict-origin-when-cross-origin' }, contentSecurityPolicy: { directives: { defaultSrc: ["'self'"], imgSrc: ["'self'", 'https:', 'data:'], styleSrc: ["'self'", 'https://fonts.googleapis.com'], fontSrc: ["'self'", 'https://fonts.gstatic.com'], scriptSrc: ["'self'"], objectSrc: ["'none'"], upgradeInsecureRequests: production ? [] : null } } }));
 app.use(express.urlencoded({ extended: false, limit: '16kb' }));
 app.use(express.json({ limit: '16kb' }));
 app.use('/assets', express.static(path.join(__dirname, 'public'), { maxAge: production ? '1d' : 0 }));
@@ -61,19 +61,19 @@ const text = (max) => z.string().trim().min(1).max(max);
 const inquirySchema = z.object({ name: text(120), email: z.email().max(254), company: z.string().trim().max(120), message: text(2000) });
 const productUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024, files: 1, fields: 12, fieldSize: 16 * 1024, parts: 14 } }).single('image');
 
-function productFailure(request, response, message) {
+function productFailure(request, response, message, next) {
   if (request.path.startsWith('/api/')) return response.status(400).json({ error: message });
   const fields = ['name', 'category', 'description', 'image_url', 'image_source', 'amazon_url', 'link_type', 'price', 'original_price'];
   request.session.productDraft = Object.fromEntries(fields.filter((field) => typeof request.body?.[field] === 'string').map((field) => [field, request.body[field].slice(0, 2048)]));
   request.session.productDraftId = request.params.id || '';
   request.session.productError = message;
-  response.redirect('/admin?error=1#products');
+  request.session.save((error) => error ? next(error) : response.redirect('/admin?error=1#products'));
 }
 
 function parseUpload(request, response, next) {
   productUpload(request, response, (error) => {
     if (!error) return next();
-    return productFailure(request, response, error.code === 'LIMIT_FILE_SIZE' ? 'The image exceeds the 10 MB limit. Choose a smaller image.' : 'The upload could not be processed. Choose one JPEG, PNG or WebP image.');
+    return productFailure(request, response, error.code === 'LIMIT_FILE_SIZE' ? 'The image exceeds the 10 MB limit. Choose a smaller image.' : 'The upload could not be processed. Choose one JPEG, PNG or WebP image.', next);
   });
 }
 
@@ -106,6 +106,26 @@ async function getSettings() {
 function regenerate(request) {
   return new Promise((resolve, reject) => request.session.regenerate((error) => error ? reject(error) : resolve()));
 }
+function validProductId(id) {
+  return /^[1-9]\d{0,18}$/.test(id) && BigInt(id) <= 9223372036854775807n;
+}
+function publicOrigin(request) {
+  const configured = process.env.PUBLIC_BASE_URL || process.env.RENDER_EXTERNAL_URL;
+  if (configured) {
+    try {
+      const url = new URL(configured);
+      if ((url.protocol === 'https:' || (!production && url.protocol === 'http:')) && !url.username && !url.password && url.pathname === '/' && !url.search && !url.hash) return url.origin;
+    } catch { return ''; }
+    return '';
+  }
+  const host = request.get('host') || '';
+  return !production && /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ? `${request.protocol}://${host}` : '';
+}
+
+app.use((request, response, next) => {
+  response.locals.publicBase = publicOrigin(request);
+  next();
+});
 
 app.get('/', async (request, response, next) => {
   try {
@@ -128,6 +148,38 @@ app.get('/products/:id/image', requireDatabase, async (request, response, next) 
     const result = await pool.query('SELECT image_data FROM products WHERE id = $1 AND is_active = TRUE', [request.params.id]);
     if (!result.rows[0]?.image_data) return response.sendStatus(404);
     response.set('Cache-Control', 'no-cache').type('image/webp').send(result.rows[0].image_data);
+  } catch (error) { next(error); }
+});
+
+app.get('/products/:id/social-image.jpg', requireDatabase, async (request, response, next) => {
+  if (!validProductId(request.params.id)) return response.sendStatus(404);
+  try {
+    const result = await pool.query('SELECT image_data FROM products WHERE id = $1 AND is_active = TRUE', [request.params.id]);
+    if (!result.rows[0]?.image_data) return response.sendStatus(404);
+    response.set('Cache-Control', 'public, max-age=300').type('image/jpeg').send(await prepareSocialImage(result.rows[0].image_data));
+  } catch (error) { next(error); }
+});
+
+app.get('/p/:id', requireDatabase, async (request, response, next) => {
+  if (!validProductId(request.params.id)) return response.sendStatus(404);
+  try {
+    const result = await pool.query('SELECT id FROM products WHERE id = $1 AND is_active = TRUE', [request.params.id]);
+    if (!result.rows[0]) return response.sendStatus(404);
+    response.set('Cache-Control', 'no-store').redirect(302, `/products/${result.rows[0].id}`);
+  } catch (error) { next(error); }
+});
+
+app.get('/products/:id', requireDatabase, async (request, response, next) => {
+  if (!validProductId(request.params.id)) return response.status(404).render('error', { status: 404, message: 'Product not found.' });
+  try {
+    const result = await pool.query('SELECT id, name, category, description, image_url, amazon_url, link_type, price, original_price, image_data IS NOT NULL AS has_image FROM products WHERE id = $1 AND is_active = TRUE', [request.params.id]);
+    if (!result.rows[0]) return response.status(404).render('error', { status: 404, message: 'Product not found.' });
+    const product = result.rows[0];
+    product.amazon_url = isAmazonUrl(product.amazon_url) ? product.amazon_url : '';
+    const origin = publicOrigin(request);
+    const pageUrl = origin ? `${origin}/products/${product.id}` : '';
+    const imageUrl = product.has_image ? (origin ? `${origin}/products/${product.id}/social-image.jpg` : '') : (product.image_url || (origin ? `${origin}/assets/logo.jpg` : ''));
+    response.render('product', { product, pageUrl, imageUrl, origin });
   } catch (error) { next(error); }
 });
 
@@ -168,7 +220,7 @@ app.post('/api/logout', csrf, requireAdmin, (request, response, next) => request
 app.get('/admin', requireAdmin, requireDatabase, async (request, response, next) => {
   try {
     const [products, inquiries, settings] = await Promise.all([
-      pool.query('SELECT id, name, category, description, image_url, amazon_url, link_type, price, original_price, image_data IS NOT NULL AS has_image FROM products ORDER BY id DESC'),
+      pool.query('SELECT id, name, category, description, image_url, amazon_url, link_type, price, original_price, is_active, image_data IS NOT NULL AS has_image FROM products ORDER BY id DESC'),
       pool.query('SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 100'),
       getSettings()
     ]);
@@ -188,21 +240,22 @@ async function saveProduct(request, response, next) {
   if ((editing && !/^\d+$/.test(request.params.id)) || !parsed.success) {
     const field = parsed.success ? '' : parsed.error.issues[0]?.path[0];
     const errors = { name: 'Enter a product name up to 120 characters.', category: 'Choose a valid product category.', description: 'Enter a product description up to 500 characters.', image_url: 'Enter a valid HTTPS image URL.', image_source: 'Choose a valid image option.', amazon_url: 'Enter a valid HTTPS Amazon product or affiliate link.', link_type: 'Choose a valid Amazon link type.', price: 'Enter a valid selling price with up to two decimal places.', original_price: 'Enter a valid original price greater than the selling price.' };
-    return productFailure(request, response, errors[field] || 'Check the product details and try again.');
+    const message = field === 'amazon_url' && parsed.error.issues[0]?.message.startsWith('Affiliate link is missing') ? parsed.error.issues[0].message : errors[field];
+    return productFailure(request, response, message || 'Check the product details and try again.', next);
   }
   let image = null;
   if (request.file && (!parsed.data.image_source || parsed.data.image_source === 'upload')) {
     try { image = await prepareImage(request.file.buffer); } catch (error) {
-      return productFailure(request, response, error.message);
+      return productFailure(request, response, error.message, next);
     }
   }
   try {
     const { name, category, description, image_url, image_source, amazon_url, link_type, price, original_price } = parsed.data;
     if (image_source === 'upload' && !image) {
-      if (!editing) return productFailure(request, response, 'Choose an image to upload.');
+      if (!editing) return productFailure(request, response, 'Choose an image to upload.', next);
       const current = await pool.query('SELECT image_data IS NOT NULL AS has_image FROM products WHERE id = $1', [request.params.id]);
       if (!current.rowCount) return api ? response.status(404).json({ error: 'Product not found.' }) : response.sendStatus(404);
-      if (!current.rows[0].has_image) return productFailure(request, response, 'Choose an image to upload.');
+      if (!current.rows[0].has_image) return productFailure(request, response, 'Choose an image to upload.', next);
     }
     const values = [name, category, description, image_url, amazon_url, link_type, price, original_price, image];
     let result;

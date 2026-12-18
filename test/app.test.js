@@ -26,6 +26,7 @@ test('homepage renders the preview catalog and registration number', async () =>
   assert.match(html, /Women cosmetics/);
   assert.match(html, /Vettuvankeni, Pandiyan Nagar, Chennai 600115/);
   assert.ok(response.headers.get('content-security-policy'));
+  assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
 });
 
 test('category filter shows only matching products', async () => {

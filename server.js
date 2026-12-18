@@ -11,6 +11,8 @@ const { rateLimit } = require('express-rate-limit');
 const bcrypt = require('bcryptjs');
 const { Pool } = require('pg');
 const { z } = require('zod');
+const multer = require('multer');
+const { categories, productSchema, prepareImage, isAmazonUrl } = require('./lib/products');
 
 const app = express();
 const production = process.env.NODE_ENV === 'production';
@@ -19,19 +21,20 @@ if (production && (!process.env.DATABASE_URL || !process.env.SESSION_SECRET || p
 }
 const pool = process.env.DATABASE_URL ? new Pool({ connectionString: process.env.DATABASE_URL }) : null;
 if (pool) pool.on('error', (error) => console.error('Database pool error:', error.message));
-const categories = ['Networking', 'Computer peripherals', 'Stationery'];
 const exampleProducts = [
+  { name: 'Baby essentials', category: 'Baby products', description: 'Everyday essentials for your little one.', image_url: 'https://images.unsplash.com/photo-1515488042361-ee00e0ddd4e4?auto=format&fit=crop&w=800&q=80' },
+  { name: 'Beauty essentials', category: 'Women cosmetics', description: 'Cosmetic essentials for your daily routine.', image_url: 'https://images.unsplash.com/photo-1596462502278-27bfdc403348?auto=format&fit=crop&w=800&q=80' },
   { name: 'Network switches', category: 'Networking', description: 'Connect devices across your workplace network.', image_url: 'https://images.unsplash.com/photo-1558494949-ef010cbdcc31?auto=format&fit=crop&w=800&q=80' },
-  { name: 'Cables & connectivity', category: 'Networking', description: 'The essential connections behind reliable systems.', image_url: 'https://images.unsplash.com/photo-1558618666-fcd25c85cd64?auto=format&fit=crop&w=800&q=80' },
+  { name: 'Cables & connectivity', category: 'Networking', description: 'The essential connections behind reliable systems.', image_url: '' },
   { name: 'Computer accessories', category: 'Computer peripherals', description: 'Everyday peripherals for productive workspaces.', image_url: 'https://images.unsplash.com/photo-1527814050087-3793815479db?auto=format&fit=crop&w=800&q=80' },
   { name: 'Office stationery', category: 'Stationery', description: 'Practical supplies for the way your team works.', image_url: 'https://images.unsplash.com/photo-1455390582262-044cdead277a?auto=format&fit=crop&w=800&q=80' }
 ];
 const defaultSettings = {
-  hero_title: 'Connections that keep business moving.',
-  hero_description: 'Your wholesale source for networking products, computer peripherals and everyday office essentials.',
+  hero_title: 'Essentials for every day.',
+  hero_description: 'Discover networking products, computer peripherals, stationery, baby products and cosmetics.',
   contact_email: '',
   contact_phone: '',
-  location: 'Tamil Nadu, India'
+  location: 'Vettuvankeni, Pandiyan Nagar, Chennai 600115'
 };
 
 app.disable('x-powered-by');
@@ -55,8 +58,16 @@ app.set('views', path.join(__dirname, 'views'));
 const loginLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: 'draft-8', legacyHeaders: false });
 const inquiryLimiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 5, standardHeaders: 'draft-8', legacyHeaders: false });
 const text = (max) => z.string().trim().min(1).max(max);
-const productSchema = z.object({ name: text(120), category: z.enum(categories), description: text(500), image_url: z.union([z.literal(''), z.url().max(2048).refine((value) => value.startsWith('https://'))]) });
 const inquirySchema = z.object({ name: text(120), email: z.email().max(254), company: z.string().trim().max(120), message: text(2000) });
+const productUpload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 4 * 1024 * 1024, files: 1, fields: 12, fieldSize: 16 * 1024, parts: 14 } }).single('image');
+
+function parseUpload(request, response, next) {
+  productUpload(request, response, (error) => {
+    if (!error) return next();
+    if (request.path.startsWith('/api/')) return response.status(400).json({ error: 'Invalid upload or image exceeds 4 MB.' });
+    response.redirect('/admin?error=1#products');
+  });
+}
 
 function csrfToken(request) {
   if (!request.session.csrfToken) request.session.csrfToken = crypto.randomBytes(32).toString('hex');
@@ -94,11 +105,21 @@ app.get('/', async (request, response, next) => {
     const settings = await getSettings();
     let products = exampleProducts;
     if (pool) {
-      const result = await pool.query('SELECT id, name, category, description, image_url FROM products WHERE is_active = TRUE ORDER BY id DESC');
+      const result = await pool.query('SELECT id, name, category, description, image_url, amazon_url, link_type, image_data IS NOT NULL AS has_image FROM products WHERE is_active = TRUE ORDER BY id DESC');
       products = result.rows;
     }
     if (category) products = products.filter((product) => product.category === category);
+    products = products.map((product) => ({ ...product, amazon_url: isAmazonUrl(product.amazon_url) ? product.amazon_url : '' }));
     response.render('index', { settings, products, categories, category, preview: !pool, csrf: csrfToken(request), sent: request.query.sent === '1', error: request.query.error === '1' });
+  } catch (error) { next(error); }
+});
+
+app.get('/products/:id/image', requireDatabase, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.sendStatus(400);
+  try {
+    const result = await pool.query('SELECT image_data FROM products WHERE id = $1 AND is_active = TRUE', [request.params.id]);
+    if (!result.rows[0]?.image_data) return response.sendStatus(404);
+    response.set('Cache-Control', 'no-cache').type('image/webp').send(result.rows[0].image_data);
   } catch (error) { next(error); }
 });
 
@@ -139,31 +160,43 @@ app.post('/api/logout', csrf, requireAdmin, (request, response, next) => request
 app.get('/admin', requireAdmin, requireDatabase, async (request, response, next) => {
   try {
     const [products, inquiries, settings] = await Promise.all([
-      pool.query('SELECT * FROM products ORDER BY id DESC'),
+      pool.query('SELECT id, name, category, description, image_url, amazon_url, link_type, image_data IS NOT NULL AS has_image FROM products ORDER BY id DESC'),
       pool.query('SELECT * FROM inquiries ORDER BY created_at DESC LIMIT 100'),
       getSettings()
     ]);
     response.render('admin', { products: products.rows, inquiries: inquiries.rows, settings, categories, csrf: csrfToken(request), error: request.query.error === '1' });
   } catch (error) { next(error); }
 });
-app.post('/admin/products', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+async function saveProduct(request, response, next) {
+  const api = request.path.startsWith('/api/');
+  const editing = Boolean(request.params.id);
   const parsed = productSchema.safeParse(request.body);
-  if (!parsed.success) return response.redirect('/admin?error=1#products');
+  if ((editing && !/^\d+$/.test(request.params.id)) || !parsed.success) {
+    return api ? response.status(400).json({ error: 'Invalid product details or Amazon link.' }) : response.redirect('/admin?error=1#products');
+  }
+  let image = null;
+  if (request.file) {
+    try { image = await prepareImage(request.file.buffer); } catch (error) {
+      return api ? response.status(400).json({ error: error.message }) : response.redirect('/admin?error=1#products');
+    }
+  }
   try {
-    const { name, category, description, image_url } = parsed.data;
-    await pool.query('INSERT INTO products (name, category, description, image_url) VALUES ($1, $2, $3, $4)', [name, category, description, image_url]);
+    const { name, category, description, image_url, amazon_url, link_type } = parsed.data;
+    const values = [name, category, description, image_url, amazon_url, link_type, image];
+    let result;
+    if (editing) {
+      const removeImage = request.body.remove_image === 'on' || request.body.remove_image === 'true' || request.body.remove_image === true;
+      result = await pool.query('UPDATE products SET name = $1, category = $2, description = $3, image_url = $4, amazon_url = $5, link_type = $6, image_data = CASE WHEN $7::bytea IS NOT NULL THEN $7::bytea WHEN $8::boolean THEN NULL ELSE image_data END WHERE id = $9 RETURNING id', [...values, removeImage, request.params.id]);
+      if (!result.rowCount) return api ? response.status(404).json({ error: 'Product not found.' }) : response.sendStatus(404);
+    } else {
+      result = await pool.query('INSERT INTO products (name, category, description, image_url, amazon_url, link_type, image_data) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id', values);
+    }
+    if (api) return response.status(editing ? 200 : 201).json({ id: result.rows[0].id });
     response.redirect('/admin#products');
   } catch (error) { next(error); }
-});
-app.post('/admin/products/:id', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
-  const parsed = productSchema.safeParse(request.body);
-  if (!/^\d+$/.test(request.params.id) || !parsed.success) return response.redirect('/admin?error=1#products');
-  try {
-    const { name, category, description, image_url } = parsed.data;
-    await pool.query('UPDATE products SET name = $1, category = $2, description = $3, image_url = $4 WHERE id = $5', [name, category, description, image_url, request.params.id]);
-    response.redirect('/admin#products');
-  } catch (error) { next(error); }
-});
+}
+app.post('/admin/products', requireAdmin, requireDatabase, parseUpload, csrf, saveProduct);
+app.post('/admin/products/:id', requireAdmin, requireDatabase, parseUpload, csrf, saveProduct);
 app.post('/admin/products/:id/delete', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
   if (!/^\d+$/.test(request.params.id)) return response.sendStatus(400);
   try { await pool.query('DELETE FROM products WHERE id = $1', [request.params.id]); response.redirect('/admin#products'); } catch (error) { next(error); }
@@ -180,6 +213,23 @@ app.post('/admin/settings', requireAdmin, csrf, requireDatabase, async (request,
 app.post('/admin/inquiries/:id/delete', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
   if (!/^\d+$/.test(request.params.id)) return response.sendStatus(400);
   try { await pool.query('DELETE FROM inquiries WHERE id = $1', [request.params.id]); response.redirect('/admin#inquiries'); } catch (error) { next(error); }
+});
+
+app.get('/api/products', requireAdmin, requireDatabase, async (request, response, next) => {
+  try {
+    const result = await pool.query('SELECT id, name, category, description, image_url, amazon_url, link_type, image_data IS NOT NULL AS has_image FROM products ORDER BY id DESC');
+    response.json(result.rows);
+  } catch (error) { next(error); }
+});
+app.post('/api/products', requireAdmin, csrf, requireDatabase, parseUpload, saveProduct);
+app.put('/api/products/:id', requireAdmin, csrf, requireDatabase, parseUpload, saveProduct);
+app.delete('/api/products/:id', requireAdmin, csrf, requireDatabase, async (request, response, next) => {
+  if (!/^\d+$/.test(request.params.id)) return response.status(400).json({ error: 'Invalid product ID.' });
+  try {
+    const result = await pool.query('DELETE FROM products WHERE id = $1 RETURNING id', [request.params.id]);
+    if (!result.rowCount) return response.status(404).json({ error: 'Product not found.' });
+    response.json({ ok: true });
+  } catch (error) { next(error); }
 });
 
 app.use((request, response) => response.status(404).render('error', { status: 404, message: 'Page not found.' }));

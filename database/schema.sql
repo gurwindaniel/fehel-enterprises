@@ -8,9 +8,12 @@ CREATE TABLE IF NOT EXISTS admins (
 CREATE TABLE IF NOT EXISTS products (
   id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   name VARCHAR(120) NOT NULL,
-  category VARCHAR(50) NOT NULL CHECK (category IN ('Networking', 'Computer peripherals', 'Stationery')),
+  category VARCHAR(50) NOT NULL CHECK (category IN ('Networking', 'Computer peripherals', 'Stationery', 'Baby products', 'Women cosmetics')),
   description VARCHAR(500) NOT NULL,
   image_url TEXT NOT NULL DEFAULT '',
+  image_data BYTEA,
+  amazon_url TEXT NOT NULL DEFAULT '',
+  link_type VARCHAR(16) NOT NULL DEFAULT 'none' CHECK (link_type IN ('none', 'affiliate', 'amazon')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

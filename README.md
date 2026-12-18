@@ -19,9 +19,19 @@ A wholesale distribution website for networking products, computer peripherals a
 
 Without `DATABASE_URL`, the public site runs in preview mode with example categories. Login and inquiries require a configured database. The sample images are illustrative and should be replaced with images you have permission to use.
 
+## Existing Database Upgrade
+
+Before starting the updated application against an existing installation, run `database/upgrade-products.sql` on the existing application database. The script keeps existing products, adds the Amazon and image columns, expands the category constraint, and updates the address to Vettuvankeni, Pandiyan Nagar, Chennai 600115. It is safe to run again. Back up the database before applying schema changes.
+
+In the admin dashboard, choose an Amazon link type for each product: **My Amazon product**, **Affiliate link**, or **No Amazon link**. Paste your own HTTPS Amazon listing or affiliate link. The site labels affiliate links and shows an Amazon Associate disclosure. You are responsible for enrollment, qualifying disclosures and compliance with Amazon's current terms and local laws. Use only product images you have permission to publish.
+
+Product images can be uploaded as JPEG, PNG or WebP (maximum 4 MB and 16 megapixels). They are converted to WebP and stored in PostgreSQL. Uploaded images take priority over an optional image URL. On edit, upload a replacement or check the removal option to return to the image URL or placeholder. Database storage and backup requirements grow with uploaded images.
+
 ## Login API
 
 The API uses the same server-side session and CSRF protection as the dashboard. First request `GET /api/csrf`, retaining the session cookie. Send a JSON `POST /api/login` containing `email` and `password`, the cookie, and the token in the `X-CSRF-Token` header. On success the response contains `ok` and a new `csrfToken`; retain the new session cookie and use the new token for subsequent state-changing requests. `POST /api/logout` requires that cookie and token. Login is rate limited. The API does not issue bearer tokens.
+
+Authenticated product endpoints are `GET /api/products`, `POST /api/products`, `PUT /api/products/:id`, and `DELETE /api/products/:id`. Send the session cookie with every request and `X-CSRF-Token` with every write. POST and PUT accept JSON or multipart form data with `name`, `category`, `description`, optional `image_url`, `amazon_url`, and `link_type` (`none`, `amazon`, or `affiliate`). For multipart uploads, send the file in the `image` field. PUT replaces the product details; omit the file to keep an existing upload, or send `remove_image=true` to remove it. Only HTTPS Amazon links are accepted. Product images are served at `GET /products/:id/image`.
 
 ## Production
 
@@ -33,4 +43,4 @@ The API uses the same server-side session and CSRF protection as the dashboard. 
 
 ## Checks
 
-Run `npm test` for the preview and request-protection tests and `npm audit --omit=dev` for known production dependency advisories. Database-backed integration tests require a configured PostgreSQL environment and are not included in the preview tests.
+Run `npm test` for the preview, product validation, image processing, and request-protection tests, and `npm audit --omit=dev` for known production dependency advisories. To include the database-backed integration test, set `TEST_DATABASE_URL` to a PostgreSQL connection with permission to create schemas. The test creates a uniquely named schema and deletes only that schema afterward; use a test database when possible.

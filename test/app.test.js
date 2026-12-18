@@ -22,6 +22,9 @@ test('homepage renders the preview catalog and registration number', async () =>
   assert.match(html, /UDYAM-TN-08-0155415/);
   assert.match(html, /Preview catalog/);
   assert.match(html, /Network switches/);
+  assert.match(html, /Baby products/);
+  assert.match(html, /Women cosmetics/);
+  assert.match(html, /Vettuvankeni, Pandiyan Nagar, Chennai 600115/);
   assert.ok(response.headers.get('content-security-policy'));
 });
 
@@ -35,6 +38,13 @@ test('admin requires authentication', async () => {
   const response = await fetch(`${base}/admin`, { redirect: 'manual' });
   assert.equal(response.status, 302);
   assert.equal(response.headers.get('location'), '/admin/login');
+});
+
+test('product API requires authentication for reads and changes', async () => {
+  for (const [method, route] of [['GET', '/api/products'], ['POST', '/api/products'], ['PUT', '/api/products/1'], ['DELETE', '/api/products/1']]) {
+    const response = await fetch(`${base}${route}`, { method });
+    assert.equal(response.status, 401, `${method} ${route}`);
+  }
 });
 
 test('login rejects missing or malformed CSRF tokens and requires a database', async () => {

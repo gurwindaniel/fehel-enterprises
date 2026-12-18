@@ -17,3 +17,13 @@ if (toggle && navigation) {
     }
   });
 }
+
+document.querySelectorAll('.editor-form').forEach((form) => {
+  const amazonUrl = form.querySelector('[name="amazon_url"]');
+  const linkType = form.querySelector('[name="link_type"]');
+  if (amazonUrl && linkType) {
+    amazonUrl.addEventListener('input', () => {
+      if (amazonUrl.value.trim() && linkType.value === 'none') linkType.value = 'affiliate';
+    });
+  }
+});

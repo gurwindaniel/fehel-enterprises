@@ -14,6 +14,8 @@ CREATE TABLE IF NOT EXISTS products (
   image_data BYTEA,
   amazon_url TEXT NOT NULL DEFAULT '',
   link_type VARCHAR(16) NOT NULL DEFAULT 'none' CHECK (link_type IN ('none', 'affiliate', 'amazon')),
+  price NUMERIC(12, 2) CHECK (price IS NULL OR price >= 0),
+  original_price NUMERIC(12, 2) CHECK (original_price IS NULL OR (price IS NOT NULL AND original_price > price)),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );

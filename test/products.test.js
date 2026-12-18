@@ -9,6 +9,12 @@ const { categories, productSchema, prepareImage, isAmazonUrl } = require('../lib
 
 const product = { name: 'Baby care', category: 'Baby products', description: 'Everyday essentials', image_url: '', amazon_url: 'https://www.amazon.in/dp/B000000000?tag=example-21', link_type: 'affiliate' };
 
+test('a pasted Amazon affiliate link works with the default form selection', () => {
+  const parsed = productSchema.safeParse({ ...product, link_type: 'none', amazon_url: 'https://amzn.eu/d/example' });
+  assert.equal(parsed.success, true);
+  assert.equal(parsed.data.link_type, 'affiliate');
+});
+
 test('product validation accepts Amazon listings and rejects unsafe links', () => {
   assert.equal(productSchema.safeParse(product).success, true);
   assert.equal(productSchema.safeParse({ ...product, link_type: 'amazon' }).success, true);
@@ -18,7 +24,7 @@ test('product validation accepts Amazon listings and rejects unsafe links', () =
     assert.equal(productSchema.safeParse({ ...product, amazon_url: url }).success, false, url);
   }
   assert.equal(productSchema.safeParse({ ...product, amazon_url: '', link_type: 'affiliate' }).success, false);
-  assert.equal(productSchema.safeParse({ ...product, link_type: 'none' }).success, false);
+  assert.equal(productSchema.parse({ ...product, link_type: 'none' }).link_type, 'affiliate');
   assert.equal(productSchema.safeParse({ ...product, image_url: 'data:image/svg+xml,bad' }).success, false);
 });
 
@@ -32,10 +38,25 @@ test('image processing validates content and converts supported images to WebP',
 test('affiliate products display the disclosure and a protected Amazon link', async () => {
   const html = await ejs.renderFile(path.join(__dirname, '../views/index.ejs'), {
     settings: { hero_title: 'Welcome', hero_description: 'Essentials', location: 'Chennai', contact_email: '', contact_phone: '' },
-    products: [{ ...product, id: 1, has_image: true }], categories, category: '', preview: false, csrf: 'token', sent: false, error: false
+    products: [{ ...product, id: 1, has_image: true, price: '499.50', original_price: '799.99' }, { ...product, id: 2, name: 'Our product', amazon_url: '', link_type: 'none', price: '125.00' }], categories, category: '', preview: false, csrf: 'token', sent: false, error: false
   });
   assert.match(html, /As an Amazon Associate I earn from qualifying purchases/);
   assert.match(html, /rel="sponsored nofollow noopener noreferrer"/);
   assert.match(html, /\/products\/1\/image/);
   assert.match(html, /Shop on Amazon/);
+  assert.match(html, /499\.50/);
+  assert.match(html, /<del>[^<]*799\.99<\/del>/);
+  assert.match(html, /Our product/);
+  assert.match(html, /125\.00/);
+  assert.match(html, /Enquire about this product/);
+});
+
+test('prices are optional, accept rupee amounts, and require a higher original price', () => {
+  const ownProduct = { ...product, amazon_url: '', link_type: 'none' };
+  assert.equal(productSchema.parse(ownProduct).price, null);
+  assert.equal(productSchema.parse({ ...ownProduct, price: '499.50', original_price: '799.99' }).original_price, '799.99');
+  assert.equal(productSchema.parse({ ...ownProduct, price: 99.5 }).price, '99.5');
+  for (const invalid of [{ price: '-1' }, { price: '1.999' }, { price: '10000000000' }, { original_price: '500' }, { price: '500', original_price: '500' }, { price: '501', original_price: '500' }, { price: 'invalid', original_price: '500' }, { price: '500', original_price: 'invalid' }]) {
+    assert.equal(productSchema.safeParse({ ...ownProduct, ...invalid }).success, false);
+  }
 });
